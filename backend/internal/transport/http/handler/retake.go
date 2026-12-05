@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -30,14 +29,9 @@ type RetakeService interface {
 	Complete(ctx context.Context, id, actorID uuid.UUID) error
 	Cancel(ctx context.Context, id, actorID uuid.UUID) error
 	SetStatus(ctx context.Context, id uuid.UUID, status string, actorID uuid.UUID) error
-	ListParticipants(ctx context.Context, retakeID uuid.UUID) ([]queries.RetakeParticipant, error)
-	AddStudent(ctx context.Context, retakeID, studentID, debtID, actorID uuid.UUID) error
-	AddTeacher(ctx context.Context, retakeID, teacherID, actorID uuid.UUID) error
-	RemoveStudent(ctx context.Context, retakeID, studentID, actorID uuid.UUID) error
-	RemoveTeacher(ctx context.Context, retakeID, teacherID, actorID uuid.UUID) error
 }
 
-// RetakeHandler собирает зависимости для /api/retakes/*.
+// RetakeHandler обслуживает расписание и жизненный цикл пересдач.
 type RetakeHandler struct {
 	svc RetakeService
 }
@@ -313,163 +307,9 @@ func (h *RetakeHandler) SetStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ListParticipants godoc
-//
-//	@Summary	Участники пересдачи
-//	@Tags		retakes
-//	@Produce	json
-//	@Param		id	path		string	true	"UUID пересдачи"
-//	@Success	200	{array}		dto.RetakeParticipantResponse
-//	@Failure	404	{object}	dto.ErrorResponse
-//	@Security	BearerAuth
-//	@Router		/api/retakes/{id}/participants [get]
-func (h *RetakeHandler) ListParticipants(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseURLUUID(w, r, "id")
-	if !ok {
-		return
-	}
-	rows, err := h.svc.ListParticipants(r.Context(), id)
-	if err != nil {
-		mapRetakeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, dto.FromRetakeParticipants(rows))
-}
-
-// AddStudent godoc
-//
-//	@Summary	Добавить студента на пересдачу
-//	@Tags		retakes
-//	@Accept		json
-//	@Param		id		path	string						true	"UUID пересдачи"
-//	@Param		body	body	dto.AddRetakeStudentRequest	true	"StudentID + DebtID"
-//	@Success	204
-//	@Failure	400	{object}	dto.ErrorResponse
-//	@Security	BearerAuth
-//	@Router		/api/retakes/{id}/students [post]
-func (h *RetakeHandler) AddStudent(w http.ResponseWriter, r *http.Request) {
-	userID, ok := mw.UserID(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
-		return
-	}
-	id, ok := parseURLUUID(w, r, "id")
-	if !ok {
-		return
-	}
-	var req dto.AddRetakeStudentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", "тело запроса не JSON")
-		return
-	}
-	if err := h.svc.AddStudent(r.Context(), id, req.StudentID, req.DebtID, userID); err != nil {
-		mapRetakeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// AddTeacher godoc
-//
-//	@Summary	Добавить преподавателя на пересдачу
-//	@Tags		retakes
-//	@Accept		json
-//	@Param		id		path	string						true	"UUID пересдачи"
-//	@Param		body	body	dto.AddRetakeTeacherRequest	true	"TeacherID"
-//	@Success	204
-//	@Failure	400	{object}	dto.ErrorResponse
-//	@Security	BearerAuth
-//	@Router		/api/retakes/{id}/teachers [post]
-func (h *RetakeHandler) AddTeacher(w http.ResponseWriter, r *http.Request) {
-	userID, ok := mw.UserID(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
-		return
-	}
-	id, ok := parseURLUUID(w, r, "id")
-	if !ok {
-		return
-	}
-	var req dto.AddRetakeTeacherRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", "тело запроса не JSON")
-		return
-	}
-	if err := h.svc.AddTeacher(r.Context(), id, req.TeacherID, userID); err != nil {
-		mapRetakeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// RemoveStudent godoc
-//
-//	@Summary	Убрать студента с пересдачи
-//	@Tags		retakes
-//	@Param		id		path	string	true	"UUID пересдачи"
-//	@Param		user_id	path	string	true	"UUID студента"
-//	@Success	204
-//	@Failure	404	{object}	dto.ErrorResponse
-//	@Security	BearerAuth
-//	@Router		/api/retakes/{id}/students/{user_id} [delete]
-func (h *RetakeHandler) RemoveStudent(w http.ResponseWriter, r *http.Request) {
-	userID, ok := mw.UserID(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
-		return
-	}
-	id, ok := parseURLUUID(w, r, "id")
-	if !ok {
-		return
-	}
-	studentID, ok := parseURLUUID(w, r, "user_id")
-	if !ok {
-		return
-	}
-	if err := h.svc.RemoveStudent(r.Context(), id, studentID, userID); err != nil {
-		mapRetakeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// RemoveTeacher godoc
-//
-//	@Summary	Убрать преподавателя с пересдачи
-//	@Tags		retakes
-//	@Param		id		path	string	true	"UUID пересдачи"
-//	@Param		user_id	path	string	true	"UUID преподавателя"
-//	@Success	204
-//	@Failure	404	{object}	dto.ErrorResponse
-//	@Security	BearerAuth
-//	@Router		/api/retakes/{id}/teachers/{user_id} [delete]
-func (h *RetakeHandler) RemoveTeacher(w http.ResponseWriter, r *http.Request) {
-	userID, ok := mw.UserID(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
-		return
-	}
-	id, ok := parseURLUUID(w, r, "id")
-	if !ok {
-		return
-	}
-	teacherID, ok := parseURLUUID(w, r, "user_id")
-	if !ok {
-		return
-	}
-	if err := h.svc.RemoveTeacher(r.Context(), id, teacherID, userID); err != nil {
-		mapRetakeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // Выставление оценки переехало в пакет statement (handler/statement.go):
 // двухэтапная ведомость SaveDraftGrade → CloseSheet вместо одноэтапного
 // необратимого GradeStudent.
-
-// Используем time для импорта - в случае если эта функция вырастет.
-var _ = time.Time{}
 
 // mapRetakeError маппит sentinel-ошибки в HTTP-коды.
 func mapRetakeError(w http.ResponseWriter, err error) {
