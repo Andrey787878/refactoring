@@ -101,6 +101,10 @@ describe('useNotificationFeed', () => {
     expect(feedState.feed.value[0].id).toBe('socket-1')
     expect(feedState.unreadCount.value).toBe(1)
 
+    socket.onmessage({ data: JSON.stringify({ id: 'already-read', read_at: '2026-01-01T00:00:00Z' }) })
+    expect(feedState.feed.value[0].id).toBe('already-read')
+    expect(feedState.unreadCount.value).toBe(1)
+
     mounted.unmount()
     expect(socket.close).toHaveBeenCalledTimes(1)
   })
