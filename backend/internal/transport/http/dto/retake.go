@@ -40,16 +40,21 @@ type RetakeParticipantResponse struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
-// CreateRetakeRequest — POST /api/retakes.
-// kind допустимы только "regular" или "commission".
-type CreateRetakeRequest struct {
+// RetakeScheduleFields — поля, общие для создания пересдачи и заявки на неё.
+type RetakeScheduleFields struct {
 	DisciplineID    uuid.UUID `json:"discipline_id"`
-	Kind            string    `json:"kind"`
+	Kind            string    `json:"kind"` // "regular" / "commission"
 	Building        string    `json:"building"`
 	Room            string    `json:"room"`
 	ScheduledAt     time.Time `json:"scheduled_at"`
 	DurationMinutes int32     `json:"duration_minutes"`
 	Notes           *string   `json:"notes,omitempty"`
+}
+
+// CreateRetakeRequest — POST /api/retakes.
+// kind допустимы только "regular" или "commission".
+type CreateRetakeRequest struct {
+	RetakeScheduleFields
 }
 
 // UpdateRetakeRequest — PATCH /api/retakes/:id. PATCH-семантика:
