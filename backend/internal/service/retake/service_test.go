@@ -21,6 +21,15 @@ import (
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/service/retake"
 )
 
+// These assignments preserve the package's original untyped string and int
+// constants for downstream callers.
+type legacyKind string
+
+var (
+	_ legacyKind = retake.KindRegular
+	_ int8       = retake.MinCommissionTeachers
+)
+
 func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }

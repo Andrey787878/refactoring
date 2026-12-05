@@ -11,10 +11,8 @@
 //  4. Записывает created_retake_id обратно в заявку;
 //  5. Пишет changelog + audit_log.
 //
-// Это сознательное прямое использование q.* в обход retake.Service —
-// тот же паттерн, что в changerequest.Approve (см. doc там). Альтернатива
-// (transactional functor поверх двух сервисов) не оправдывает сложности
-// для одной операции.
+// Операция работает с q.* напрямую, чтобы создание пересдачи, участников,
+// аудит и решение по заявке оставались атомарными в одной транзакции.
 package retakerequest
 
 import (
@@ -29,6 +27,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	domainretake "github.com/MaximaRasskazov/Academic-debt-system/backend/internal/domain/retake"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/pgutil"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/repo"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/repo/queries"
@@ -45,18 +44,13 @@ const (
 	actionApproved  = "retake_request.approved"
 	actionRejected  = "retake_request.rejected"
 
-	// Те же константы, что в retake.Service — дублирую, чтобы не
-	// импортировать пакет retake ради двух строк (избегаем цикла,
-	// если retake захочет когда-то вызвать retakerequest).
-	kindRegular    = "regular"
-	kindCommission = "commission"
+	// Строковые значения остаются для совместимости JSON payload.
+	kindRegular    = domainretake.Regular
+	kindCommission = domainretake.Commission
 
 	participantStudent          = "student"
 	participantTeacher          = "teacher"
 	participantCommissionMember = "commission_member"
-
-	minRegularTeachers    int32 = 1
-	minCommissionTeachers int32 = 3
 
 	// maxProposedSlots — потолок числа предложенных преподавателем дат.
 	// Согласовано с фронтом (TeacherRequestsPage): 1 основная + до 2 доп.
@@ -250,17 +244,12 @@ func (s *Service) Approve(ctx context.Context, id, actorID uuid.UUID, decisionRe
 
 // prepareApproval resolves the selected slot and validates approval-specific rules.
 func prepareApproval(p Payload, selectedSlot *time.Time) (Payload, int32, error) {
-	// minTeachers по типу пересдачи. Логика дублирует retake.Service.Create —
-	// дублирование сознательное, см. doc пакета.
-	var minTeachers int32
-	switch p.Kind {
-	case kindRegular:
-		minTeachers = minRegularTeachers
-	case kindCommission:
-		minTeachers = minCommissionTeachers
-	default:
+	// Общий доменный тип задаёт минимум преподавателей для этого вида.
+	domainKind, ok := domainretake.ParseKind(p.Kind)
+	if !ok {
 		return Payload{}, 0, ErrInvalidKind
 	}
+	minTeachers := domainKind.MinimumTeachers()
 
 	scheduledAt, err := resolveScheduledAt(p, selectedSlot)
 	if err != nil {
@@ -502,7 +491,8 @@ func validatePayload(p *Payload) error {
 	if p.Kind == "" {
 		p.Kind = kindRegular
 	}
-	if p.Kind != kindRegular && p.Kind != kindCommission {
+	domainKind, ok := domainretake.ParseKind(p.Kind)
+	if !ok {
 		return ErrInvalidKind
 	}
 	// Для commission в момент approve мы будем создавать пересдачу
@@ -512,7 +502,7 @@ func validatePayload(p *Payload) error {
 	// gosec G115: len() возвращает int, который на 32-битных платформах
 	// формально может превышать int32. Сравниваем напрямую int с int —
 	// никакого переполнения.
-	if p.Kind == kindCommission && len(p.TeacherIDs) < int(minCommissionTeachers) {
+	if domainKind == domainretake.Commission && len(p.TeacherIDs) < int(domainKind.MinimumTeachers()) {
 		return fmt.Errorf("%w: для комиссии нужно минимум 3 преподавателя", ErrInvalidInput)
 	}
 	return nil

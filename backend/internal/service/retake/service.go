@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	domainretake "github.com/MaximaRasskazov/Academic-debt-system/backend/internal/domain/retake"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/pgutil"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/repo"
 	"github.com/MaximaRasskazov/Academic-debt-system/backend/internal/repo/queries"
@@ -35,8 +36,8 @@ import (
 const (
 	entityType = "retake"
 
-	KindRegular    = "regular"
-	KindCommission = "commission"
+	KindRegular    = domainretake.Regular
+	KindCommission = domainretake.Commission
 
 	StatusScheduled  = "scheduled"
 	StatusInProgress = "in_progress"
@@ -46,8 +47,8 @@ const (
 	// MinCommissionTeachers — требование ТЗ "комиссионная пересдача
 	// требует минимум 3 преподавателей". При создании пересдачи с
 	// kind=commission поле min_teachers выставляется в это значение.
-	MinCommissionTeachers = 3
-	MinRegularTeachers    = 1
+	MinCommissionTeachers = domainretake.MinCommissionTeachers
+	MinRegularTeachers    = domainretake.MinRegularTeachers
 
 	actionCreated        = "retake.created"
 	actionScheduleUpdate = "retake.schedule_updated"
@@ -118,15 +119,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actorID uuid.UUID)
 	if kind == "" {
 		kind = KindRegular
 	}
-	var minTeachers int32
-	switch kind {
-	case KindRegular:
-		minTeachers = MinRegularTeachers
-	case KindCommission:
-		minTeachers = MinCommissionTeachers
-	default:
+	domainKind, ok := domainretake.ParseKind(kind)
+	if !ok {
 		return queries.Retake{}, ErrInvalidKind
 	}
+	minTeachers := domainKind.MinimumTeachers()
 
 	var created queries.Retake
 	err := s.store.RunInTx(ctx, func(q *queries.Queries) error {
