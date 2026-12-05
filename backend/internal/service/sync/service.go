@@ -38,9 +38,25 @@ func pgUUIDForce(id pgtype.UUID) pgtype.UUID {
 
 const changesPageSize = 500
 
+// Repository — хранилище, нужное циклу синхронизации.
+type Repository interface {
+	GetLastSyncedAt(context.Context) (time.Time, error)
+	SetLastSyncedAt(context.Context, time.Time) error
+	UpsertDisciplineFromSync(context.Context, repo.UpsertDisciplineParams) error
+	UpsertDebtFromSync(context.Context, repo.UpsertDebtParams) error
+	UpsertUserFromSync(context.Context, repo.UpsertUserParams) (pgtype.UUID, error)
+	GetUserIDByExternalID(context.Context, string) (pgtype.UUID, error)
+	GetDisciplineIDByExternalID(context.Context, string) (pgtype.UUID, error)
+	AssignRoleFromSync(context.Context, pgtype.UUID, pgtype.UUID, string) error
+	CountSyncedDisciplines(context.Context) (int64, error)
+	CountSyncedUsers(context.Context) (int64, error)
+	CountSyncedStudentsWithoutGroup(context.Context) (int64, error)
+	CountSyncedDebts(context.Context) (int64, error)
+}
+
 // Service синхронизирует данные из эмулятора.
 type Service struct {
-	store        *repo.Store
+	store        Repository
 	client       *emulator.Client
 	systemUserID pgtype.UUID // UUID пользователя-системы (created_by в upsert'ах)
 
@@ -51,8 +67,17 @@ type Service struct {
 	groupNames map[string]string
 }
 
-// New создаёт сервис.
+// New сохраняет прежний конструктор и создаёт отдельное хранилище
+// синхронизации поверх того же пула соединений.
 func New(store *repo.Store, client *emulator.Client, systemUserID pgtype.UUID) *Service {
+	if store == nil {
+		return NewWithRepository(nil, client, systemUserID)
+	}
+	return NewWithRepository(repo.NewSyncStore(store.Pool()), client, systemUserID)
+}
+
+// NewWithRepository собирает сервис с узкой зависимостью от операций sync.
+func NewWithRepository(store Repository, client *emulator.Client, systemUserID pgtype.UUID) *Service {
 	return &Service{
 		store:        store,
 		client:       client,

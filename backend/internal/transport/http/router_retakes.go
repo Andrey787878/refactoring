@@ -19,6 +19,7 @@ import (
 //   - участники + grade → retakes.update / retakes.assign_grade
 func mountRetakes(r chi.Router, d Deps) {
 	h := handler.NewRetakeHandler(d.Retakes)
+	participants := handler.NewRetakeParticipantsHandler(d.Retakes)
 
 	r.Route("/api/retakes", func(r chi.Router) {
 		r.Use(mw.Auth(d.Tokens))
@@ -40,7 +41,7 @@ func mountRetakes(r chi.Router, d Deps) {
 		r.With(
 			mw.RequireAnyPermission(d.RBAC, "retakes.view.own", "retakes.view.all"),
 			requireRetakeAccess(d),
-		).Get("/{id}/participants", h.ListParticipants)
+		).Get("/{id}/participants", participants.ListParticipants)
 
 		r.With(mw.RequirePermission(d.RBAC, "retakes.create")).
 			Post("/", h.Create)
@@ -52,10 +53,10 @@ func mountRetakes(r chi.Router, d Deps) {
 			r.Post("/{id}/complete", h.Complete)
 			r.Post("/{id}/cancel", h.Cancel)
 			r.Post("/{id}/status", h.SetStatus)
-			r.Post("/{id}/students", h.AddStudent)
-			r.Delete("/{id}/students/{user_id}", h.RemoveStudent)
-			r.Post("/{id}/teachers", h.AddTeacher)
-			r.Delete("/{id}/teachers/{user_id}", h.RemoveTeacher)
+			r.Post("/{id}/students", participants.AddStudent)
+			r.Delete("/{id}/students/{user_id}", participants.RemoveStudent)
+			r.Post("/{id}/teachers", participants.AddTeacher)
+			r.Delete("/{id}/teachers/{user_id}", participants.RemoveTeacher)
 		})
 
 		// Выставление оценок переехало в ведомость (statement sheet):

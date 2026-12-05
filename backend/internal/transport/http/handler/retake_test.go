@@ -101,21 +101,28 @@ func (s *retakeServiceStub) RemoveTeacher(ctx context.Context, retakeID, teacher
 
 // retakeFixture — мини-роутер с одним методом, чтобы передать chi-параметры
 // (например {id} в /api/retakes/:id) в handler.
-func retakeFixture(h *handler.RetakeHandler) *chi.Mux {
+type retakeFixtureService interface {
+	handler.RetakeService
+	handler.RetakeParticipantsService
+}
+
+func retakeFixture(svc retakeFixtureService) *chi.Mux {
+	h := handler.NewRetakeHandler(svc)
+	participants := handler.NewRetakeParticipantsHandler(svc)
 	r := chi.NewMux()
 	r.Get("/api/retakes/my", h.ListMy)
 	r.Get("/api/retakes/", h.ListAll)
 	r.Get("/api/retakes/{id}", h.Get)
-	r.Get("/api/retakes/{id}/participants", h.ListParticipants)
+	r.Get("/api/retakes/{id}/participants", participants.ListParticipants)
 	r.Post("/api/retakes/", h.Create)
 	r.Patch("/api/retakes/{id}", h.Update)
 	r.Post("/api/retakes/{id}/start", h.Start)
 	r.Post("/api/retakes/{id}/complete", h.Complete)
 	r.Post("/api/retakes/{id}/cancel", h.Cancel)
-	r.Post("/api/retakes/{id}/students", h.AddStudent)
-	r.Delete("/api/retakes/{id}/students/{user_id}", h.RemoveStudent)
-	r.Post("/api/retakes/{id}/teachers", h.AddTeacher)
-	r.Delete("/api/retakes/{id}/teachers/{user_id}", h.RemoveTeacher)
+	r.Post("/api/retakes/{id}/students", participants.AddStudent)
+	r.Delete("/api/retakes/{id}/students/{user_id}", participants.RemoveStudent)
+	r.Post("/api/retakes/{id}/teachers", participants.AddTeacher)
+	r.Delete("/api/retakes/{id}/teachers/{user_id}", participants.RemoveTeacher)
 	return r
 }
 
@@ -151,7 +158,7 @@ func validRetake(id uuid.UUID) queries.Retake {
 // ── ListMy ──────────────────────────────────────────────────────────────────
 
 func TestRetake_ListMy_401_NoAuth(t *testing.T) {
-	h := handler.NewRetakeHandler(&retakeServiceStub{})
+	h := &retakeServiceStub{}
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/retakes/my", nil)
 	retakeFixture(h).ServeHTTP(rr, req)
@@ -169,7 +176,7 @@ func TestRetake_ListMy_200(t *testing.T) {
 	}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodGet, "/api/retakes/my", nil), uid)
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	var resp []map[string]any
@@ -185,14 +192,14 @@ func TestRetake_ListMy_500_OnServiceError(t *testing.T) {
 	}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodGet, "/api/retakes/my", nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusInternalServerError, rr.Code)
 }
 
 // ── Get /:id ────────────────────────────────────────────────────────────────
 
 func TestRetake_Get_400_InvalidUUID(t *testing.T) {
-	h := handler.NewRetakeHandler(&retakeServiceStub{})
+	h := &retakeServiceStub{}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodGet, "/api/retakes/not-a-uuid", nil), uuid.New())
 	retakeFixture(h).ServeHTTP(rr, req)
@@ -207,7 +214,7 @@ func TestRetake_Get_404_NotFound(t *testing.T) {
 	}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodGet, "/api/retakes/"+uuid.New().String(), nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusNotFound, rr.Code)
 }
 
@@ -221,14 +228,14 @@ func TestRetake_Get_200(t *testing.T) {
 	}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodGet, "/api/retakes/"+id.String(), nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 }
 
 // ── Create ──────────────────────────────────────────────────────────────────
 
 func TestRetake_Create_400_BadJSON(t *testing.T) {
-	h := handler.NewRetakeHandler(&retakeServiceStub{})
+	h := &retakeServiceStub{}
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost, "/api/retakes/",
 		bytes.NewReader([]byte("not-json"))), uuid.New())
@@ -252,7 +259,7 @@ func TestRetake_Create_400_InvalidKind(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost, "/api/retakes/",
 		bytes.NewReader(body)), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 }
 
@@ -274,7 +281,7 @@ func TestRetake_Create_201(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost, "/api/retakes/",
 		bytes.NewReader(body)), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusCreated, rr.Code, "body: %s", rr.Body.String())
 }
 
@@ -298,7 +305,7 @@ func TestRetake_Update_ForwardsPatchOnce(t *testing.T) {
 			return queries.Retake{ID: pgUUID(id)}, nil
 		},
 	}
-	router := retakeFixture(handler.NewRetakeHandler(service))
+	router := retakeFixture(service)
 	body := bytes.NewBufferString(`{"building":" Б ","room":"","scheduled_at":"2027-02-17T14:30:00+05:00","duration_minutes":45}`)
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPatch, "/api/retakes/"+retakeID.String(), body)
@@ -321,7 +328,7 @@ func TestRetake_Start_422_InvalidStatus(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost,
 		"/api/retakes/"+uuid.New().String()+"/start", nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusUnprocessableEntity, rr.Code)
 }
 
@@ -332,7 +339,7 @@ func TestRetake_Complete_204(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost,
 		"/api/retakes/"+uuid.New().String()+"/complete", nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusNoContent, rr.Code)
 }
 
@@ -343,6 +350,6 @@ func TestRetake_Cancel_404(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := withUser(httptest.NewRequest(http.MethodPost,
 		"/api/retakes/"+uuid.New().String()+"/cancel", nil), uuid.New())
-	retakeFixture(handler.NewRetakeHandler(stub)).ServeHTTP(rr, req)
+	retakeFixture(stub).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusNotFound, rr.Code)
 }
