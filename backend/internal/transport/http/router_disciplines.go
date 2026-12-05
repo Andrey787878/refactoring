@@ -16,6 +16,7 @@ import (
 // смысла нет.
 func mountDisciplines(r chi.Router, d Deps) {
 	h := handler.NewDisciplineHandler(d.Disciplines)
+	membership := handler.NewDisciplineMembershipHandler(d.Disciplines)
 
 	r.Route("/api/disciplines", func(r chi.Router) {
 		r.Use(mw.Auth(d.Tokens))
@@ -26,8 +27,8 @@ func mountDisciplines(r chi.Router, d Deps) {
 		// доступен всем — студент должен видеть состав дисциплин.
 		r.Get("/", h.List)
 		r.Get("/{id}", h.Get)
-		r.Get("/{id}/teachers", h.ListTeachers)
-		r.Get("/{id}/students", h.ListStudents)
+		r.Get("/{id}/teachers", membership.ListTeachers)
+		r.Get("/{id}/students", membership.ListStudents)
 
 		r.With(mw.RequirePermission(d.RBAC, "disciplines.create")).
 			Post("/", h.Create)
@@ -43,10 +44,10 @@ func mountDisciplines(r chi.Router, d Deps) {
 
 		r.Group(func(r chi.Router) {
 			r.Use(mw.RequirePermission(d.RBAC, "disciplines.update"))
-			r.Post("/{id}/teachers", h.AttachTeacher)
-			r.Delete("/{id}/teachers/{user_id}", h.DetachTeacher)
-			r.Post("/{id}/students", h.AttachStudent)
-			r.Delete("/{id}/students/{user_id}", h.DetachStudent)
+			r.Post("/{id}/teachers", membership.AttachTeacher)
+			r.Delete("/{id}/teachers/{user_id}", membership.DetachTeacher)
+			r.Post("/{id}/students", membership.AttachStudent)
+			r.Delete("/{id}/students/{user_id}", membership.DetachStudent)
 		})
 	})
 }
