@@ -30,7 +30,7 @@ var systemUserUUID = pgtype.UUID{Bytes: uuid.MustParse("00000000-0000-0000-0000-
 // setupSync поднимает sync.Service против httptest-эмулятора.
 // Если TEST_DATABASE_URL не задан — тест пропускается, потому что
 // Sync читает/пишет в sync_state.
-func setupSync(t *testing.T, handler http.HandlerFunc) (*syncsvc.Service, *repo.Store, *httptest.Server) {
+func setupSync(t *testing.T, handler http.HandlerFunc) (*syncsvc.Service, *repo.SyncStore, *pgxpool.Pool, *httptest.Server) {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -46,19 +46,18 @@ func setupSync(t *testing.T, handler http.HandlerFunc) (*syncsvc.Service, *repo.
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	store := repo.NewStore(pool)
+	store := repo.NewSyncStore(pool)
 	client := emulator.New(srv.URL, "test-key")
-	svc := syncsvc.New(store, client, systemUserUUID)
-	return svc, store, srv
+	svc := syncsvc.NewWithRepository(store, client, systemUserUUID)
+	return svc, store, pool, srv
 }
 
 // setLastSynced ставит произвольную метку времени в sync_state.
 // Возвращает выставленное значение для последующих assertion'ов.
-func setLastSynced(t *testing.T, store *repo.Store, at time.Time) time.Time {
+func setLastSynced(t *testing.T, store *repo.SyncStore, at time.Time) time.Time {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.Pool().Exec(ctx,
-		`UPDATE sync_state SET last_synced_at = $1 WHERE key = 'emulator'`, at)
+	err := store.SetLastSyncedAt(ctx, at)
 	require.NoError(t, err)
 	return at
 }
@@ -96,7 +95,7 @@ func TestSync_RateLimited_DoesNotAdvanceLastSyncedAt(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"limit":100,"total":0,"total_pages":0}}`))
 		}
 	}
-	svc, store, _ := setupSync(t, handler)
+	svc, store, _, _ := setupSync(t, handler)
 	ctx := context.Background()
 
 	// Не-epoch значение, чтобы пропустить логику полного импорта.
@@ -126,7 +125,7 @@ func TestSync_NoChanges_AdvancesLastSyncedAt(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"limit":100,"total":0,"total_pages":0}}`))
 		}
 	}
-	svc, store, _ := setupSync(t, handler)
+	svc, store, _, _ := setupSync(t, handler)
 	ctx := context.Background()
 
 	before := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
@@ -142,9 +141,9 @@ func TestSync_NoChanges_AdvancesLastSyncedAt(t *testing.T) {
 
 // readUserGroup возвращает id и group_name пользователя по email.
 // found=false, если пользователя нет (sync его не создал).
-func readUserGroup(t *testing.T, store *repo.Store, email string) (id pgtype.UUID, group *string, found bool) {
+func readUserGroup(t *testing.T, pool *pgxpool.Pool, email string) (id pgtype.UUID, group *string, found bool) {
 	t.Helper()
-	err := store.Pool().QueryRow(context.Background(),
+	err := pool.QueryRow(context.Background(),
 		`SELECT id, group_name FROM users WHERE LOWER(email) = LOWER($1)`, email,
 	).Scan(&id, &group)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -184,16 +183,16 @@ func TestSync_StudentAccount_PopulatesGroupName(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"limit":100,"total":0,"total_pages":0}}`))
 		}
 	}
-	svc, store, _ := setupSync(t, handler)
+	svc, store, pool, _ := setupSync(t, handler)
 	ctx := context.Background()
 	// Не-epoch — пропускаем полный импорт, идём дельта-путём.
 	setLastSynced(t, store, time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC))
 
 	require.NoError(t, svc.Sync(ctx))
 
-	id, group, found := readUserGroup(t, store, email)
+	id, group, found := readUserGroup(t, pool, email)
 	if found {
-		t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), store.Pool(), id) })
+		t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), pool, id) })
 	}
 	require.True(t, found, "sync должен был создать пользователя-студента")
 	require.NotNil(t, group, "group_name должен заполниться из справочника групп")
@@ -223,15 +222,15 @@ func TestSync_StudentAccount_GroupNameViaLazyFallback(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"limit":100,"total":0,"total_pages":0}}`))
 		}
 	}
-	svc, store, _ := setupSync(t, handler)
+	svc, store, pool, _ := setupSync(t, handler)
 	ctx := context.Background()
 	setLastSynced(t, store, time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC))
 
 	require.NoError(t, svc.Sync(ctx))
 
-	id, group, found := readUserGroup(t, store, email)
+	id, group, found := readUserGroup(t, pool, email)
 	if found {
-		t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), store.Pool(), id) })
+		t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), pool, id) })
 	}
 	require.True(t, found, "sync должен был создать пользователя-студента")
 	require.NotNil(t, group, "group_name должен заполниться через lazy GetGroup")
@@ -274,7 +273,7 @@ func TestSync_BackfillsStudentGroup(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"limit":100,"total":0,"total_pages":0}}`))
 		}
 	}
-	svc, store, _ := setupSync(t, handler)
+	svc, store, pool, _ := setupSync(t, handler)
 	ctx := context.Background()
 
 	// Сеем «старого» студента так, как его оставил бы pre-feature sync:
@@ -288,11 +287,11 @@ func TestSync_BackfillsStudentGroup(t *testing.T) {
 		GroupName:    nil,                  // как до фичи: студент засинхронен без группы
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), store.Pool(), uid) })
+	t.Cleanup(func() { _ = repo.CleanupUser(context.Background(), pool, uid) })
 	require.NoError(t, store.AssignRoleFromSync(ctx, uid, systemUserUUID, "student"))
 
 	// Sanity: до Sync группа пустая.
-	_, group0, found0 := readUserGroup(t, store, email)
+	_, group0, found0 := readUserGroup(t, pool, email)
 	require.True(t, found0)
 	require.Nil(t, group0, "перед back-fill group_name должен быть NULL")
 
@@ -302,7 +301,7 @@ func TestSync_BackfillsStudentGroup(t *testing.T) {
 
 	require.NoError(t, svc.Sync(ctx))
 
-	_, group, found := readUserGroup(t, store, email)
+	_, group, found := readUserGroup(t, pool, email)
 	require.True(t, found)
 	require.NotNil(t, group, "back-fill должен был проставить group_name старому студенту")
 	require.Equal(t, "БФ-01", *group)
@@ -310,7 +309,7 @@ func TestSync_BackfillsStudentGroup(t *testing.T) {
 	// Идемпотентность: повторный Sync не ломает данные (NULL-студентов уже
 	// нет → back-fill не должен запускаться, группа сохраняется).
 	require.NoError(t, svc.Sync(ctx))
-	_, group2, _ := readUserGroup(t, store, email)
+	_, group2, _ := readUserGroup(t, pool, email)
 	require.NotNil(t, group2)
 	require.Equal(t, "БФ-01", *group2)
 }

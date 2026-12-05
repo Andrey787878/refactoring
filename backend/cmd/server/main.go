@@ -145,7 +145,7 @@ func run() error {
 		// pgutil.PgUUID превращает uuid.Nil в NULL — нельзя использовать
 		// для системного пользователя, чей UUID намеренно равен нулевому.
 		systemUserID := pgtype.UUID{Bytes: uuid.MustParse("00000000-0000-0000-0000-000000000000"), Valid: true}
-		syncSvc = syncsvc.New(store, emulatorClient, systemUserID)
+		syncSvc = syncsvc.NewWithRepository(repo.NewSyncStore(pool), emulatorClient, systemUserID)
 
 		syncCtx, syncCancel := context.WithCancel(context.Background())
 		syncDone := make(chan struct{})
