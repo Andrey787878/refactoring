@@ -262,7 +262,7 @@ func prepareApproval(p Payload, selectedSlot *time.Time) (Payload, int32, error)
 		return Payload{}, 0, ErrInvalidKind
 	}
 
-	scheduledAt, err := resolveScheduledAt(p, selectedSlot)
+	scheduledAt, err := p.resolveScheduledAt(selectedSlot)
 	if err != nil {
 		return Payload{}, 0, err
 	}
@@ -451,7 +451,7 @@ func (s *Service) Reject(ctx context.Context, id, actorID uuid.UUID, decisionRea
 //     берём единственную дату; selectedSlot игнорируется.
 //   - Если предложено несколько — selectedSlot обязателен и должен точно
 //     совпадать с одним из предложенных слотов.
-func resolveScheduledAt(p Payload, selectedSlot *time.Time) (time.Time, error) {
+func (p Payload) resolveScheduledAt(selectedSlot *time.Time) (time.Time, error) {
 	slots := p.ProposedSlots
 	if len(slots) <= 1 {
 		if len(slots) == 1 {
@@ -480,21 +480,8 @@ func validatePayload(p *Payload) error {
 	if strings.TrimSpace(p.Building) == "" || strings.TrimSpace(p.Room) == "" {
 		return fmt.Errorf("%w: building и room обязательны", ErrInvalidInput)
 	}
-	// Даты: допускаем либо одиночный scheduled_at, либо 1..3 proposed_slots.
-	if len(p.ProposedSlots) > 0 {
-		if len(p.ProposedSlots) > maxProposedSlots {
-			return fmt.Errorf("%w: можно предложить не более %d дат", ErrInvalidInput, maxProposedSlots)
-		}
-		for _, slot := range p.ProposedSlots {
-			if slot.IsZero() {
-				return fmt.Errorf("%w: пустая дата в proposed_slots", ErrInvalidInput)
-			}
-		}
-		// scheduled_at дублирует первый слот — для клиентов, читающих одно поле.
-		p.ScheduledAt = p.ProposedSlots[0]
-	}
-	if p.ScheduledAt.IsZero() {
-		return fmt.Errorf("%w: scheduled_at обязателен", ErrInvalidInput)
+	if err := p.normalizeSchedule(); err != nil {
+		return err
 	}
 	if p.DurationMinutes <= 0 {
 		return fmt.Errorf("%w: duration_minutes должна быть положительной", ErrInvalidInput)
@@ -514,6 +501,28 @@ func validatePayload(p *Payload) error {
 	// никакого переполнения.
 	if p.Kind == kindCommission && len(p.TeacherIDs) < int(minCommissionTeachers) {
 		return fmt.Errorf("%w: для комиссии нужно минимум 3 преподавателя", ErrInvalidInput)
+	}
+	return nil
+}
+
+// normalizeSchedule проверяет даты заявки и синхронизирует scheduled_at
+// с первым предложенным слотом для обратной совместимости.
+func (p *Payload) normalizeSchedule() error {
+	// Даты: допускаем либо одиночный scheduled_at, либо 1..3 proposed_slots.
+	if len(p.ProposedSlots) > 0 {
+		if len(p.ProposedSlots) > maxProposedSlots {
+			return fmt.Errorf("%w: можно предложить не более %d дат", ErrInvalidInput, maxProposedSlots)
+		}
+		for _, slot := range p.ProposedSlots {
+			if slot.IsZero() {
+				return fmt.Errorf("%w: пустая дата в proposed_slots", ErrInvalidInput)
+			}
+		}
+		// scheduled_at дублирует первый слот — для клиентов, читающих одно поле.
+		p.ScheduledAt = p.ProposedSlots[0]
+	}
+	if p.ScheduledAt.IsZero() {
+		return fmt.Errorf("%w: scheduled_at обязателен", ErrInvalidInput)
 	}
 	return nil
 }
