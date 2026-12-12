@@ -2,18 +2,14 @@
 import { ref, computed } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import ProfilePanel from './ProfilePanel.vue'
+import { getRoleLabel } from '../constants/roles'
 
 defineEmits(['open-sidebar'])
 
 const auth = useAuthStore()
 const profileOpen = ref(false)
 
-const roleLabel = computed(() => ({
-  DEAN: 'Деканат',
-  TEACHER: 'Преподаватель',
-  STUDENT: 'Студент',
-  ADMIN: 'Администратор',
-}[auth.role] ?? ''))
+const roleLabel = computed(() => getRoleLabel(auth.role) ?? '')
 </script>
 
 <template>

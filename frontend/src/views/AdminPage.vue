@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
 import AppSidebar from '../components/AppSidebar.vue'
 import http from '../api/http'
+import { getRoleLabel } from '../constants/roles'
 
 const sidebarOpen = ref(false)
 
@@ -41,14 +42,10 @@ const toast = ref(null)
 /* ─── Роли ───────────────────────────────────────────────────── */
 // Слаги ролей совпадают с backend (roles.slug): student/teacher/dean.
 // admin намеренно не выдаём через UI — это привилегия выше уровня действий.
-const ASSIGNABLE_ROLES = [
-  { slug: 'STUDENT', label: 'Студент' },
-  { slug: 'TEACHER', label: 'Преподаватель' },
-  { slug: 'DEAN',    label: 'Деканат' },
-]
-const ROLE_LABEL = {
-  STUDENT: 'Студент', TEACHER: 'Преподаватель', DEAN: 'Деканат', ADMIN: 'Администратор',
-}
+const ASSIGNABLE_ROLES = ['STUDENT', 'TEACHER', 'DEAN'].map(slug => ({
+  slug,
+  label: getRoleLabel(slug),
+}))
 
 const ROLE_STYLE = {
   DEAN:    { bg: 'rgba(217,119,6,.1)',  color: '#b45309' },
@@ -117,7 +114,7 @@ async function changeRole(user, newRole) {
       await http.delete(`/api/users/${user.id}/roles/${prevRole.toLowerCase()}`)
     }
     user.role = newRole
-    showToast('ok', `Роль изменена: ${fullName(user)} → ${ROLE_LABEL[newRole]}`)
+    showToast('ok', `Роль изменена: ${fullName(user)} → ${getRoleLabel(newRole)}`)
   } catch (e) {
     const code = e.response?.data?.error
     const msg = code === 'privilege_escalation'
@@ -279,7 +276,7 @@ function initials(u) {
                 <td class="td-soft">{{ u.group || '—' }}</td>
                 <td>
                   <span class="u-badge" :style="{ background: roleStyle(u.role).bg, color: roleStyle(u.role).color }">
-                    {{ ROLE_LABEL[u.role] ?? u.role }}
+                    {{ getRoleLabel(u.role) ?? u.role }}
                   </span>
                 </td>
                 <td>
@@ -290,7 +287,7 @@ function initials(u) {
                       :disabled="savingId === u.id || u.role === 'ADMIN'"
                       @click="toggleRoleDropdown(u.id)"
                     >
-                      <span>{{ ROLE_LABEL[u.role] ?? u.role }}</span>
+                      <span>{{ getRoleLabel(u.role) ?? u.role }}</span>
                       <svg class="role-select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
                     </button>
                     <div v-if="openRoleId === u.id" class="role-select-dropdown">

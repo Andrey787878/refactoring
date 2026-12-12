@@ -3,6 +3,7 @@ import { reactive, ref, computed, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { authApi } from '../api/auth'
+import { getHomeForRole } from '../constants/roles'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -47,10 +48,7 @@ async function onSubmit() {
 
     auth.login({ token: loginData.access_token, role, user: meData.user })
 
-    if (role === 'ADMIN') router.push('/admin')
-    else if (role === 'DEAN') router.push('/dean')
-    else if (role === 'TEACHER') router.push('/teacher')
-    else router.push('/student')
+    router.push(getHomeForRole(role, '/student'))
   } catch (err) {
     const msg = err.response?.data?.message || err.response?.data?.error
     serverError.value = msg || 'Неверный email или пароль.'
