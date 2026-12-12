@@ -176,23 +176,42 @@ func (s *Service) removeParticipant(ctx context.Context, retakeID, userID uuid.U
 
 	// Нельзя оголить состав: после удаления должен остаться хотя бы один
 	// студент, а преподавателей — не меньше min_teachers (1 для regular,
-	// ≥3 для commission). Иначе пересдачу нельзя будет провести.
+	// ≥3 для commission). Выбор по kind также задаёт шаблон уведомления.
+	choice := struct {
+		validate func() error
+		notify   func(retakePayload)
+	}{}
 	if existing.Kind == ParticipantStudent {
-		students, err := s.store.ListStudentParticipantsForRetake(ctx, current.ID)
-		if err != nil {
-			return fmt.Errorf("count students: %w", err)
+		choice.validate = func() error {
+			students, err := s.store.ListStudentParticipantsForRetake(ctx, current.ID)
+			if err != nil {
+				return fmt.Errorf("count students: %w", err)
+			}
+			if len(students) <= 1 {
+				return ErrLastStudent
+			}
+			return nil
 		}
-		if len(students) <= 1 {
-			return ErrLastStudent
+		choice.notify = func(payload retakePayload) {
+			s.notifyStudent(ctx, userID, notify.KindRetakeParticipantRemoved, payload)
 		}
 	} else {
-		teachers, err := s.store.CountTeachersInRetake(ctx, current.ID)
-		if err != nil {
-			return fmt.Errorf("count teachers: %w", err)
+		choice.validate = func() error {
+			teachers, err := s.store.CountTeachersInRetake(ctx, current.ID)
+			if err != nil {
+				return fmt.Errorf("count teachers: %w", err)
+			}
+			if teachers-1 < int64(current.MinTeachers) {
+				return ErrMinTeachers
+			}
+			return nil
 		}
-		if teachers-1 < int64(current.MinTeachers) {
-			return ErrMinTeachers
+		choice.notify = func(payload retakePayload) {
+			s.notifyTeacher(ctx, userID, notify.KindRetakeParticipantRemovedTeacher, payload)
 		}
+	}
+	if err := choice.validate(); err != nil {
+		return err
 	}
 
 	err = s.store.RunInTx(ctx, func(q *queries.Queries) error {
@@ -217,12 +236,7 @@ func (s *Service) removeParticipant(ctx context.Context, retakeID, userID uuid.U
 	// Уведомляем снятого участника — симметрично Add*. Тип письма зависит
 	// от роли: студенту студенческий шаблон, преподавателю/члену комиссии —
 	// преподавательский. Best-effort: ошибки логируются внутри notify*.
-	payload := s.retakePayloadFor(ctx, current)
-	if existing.Kind == ParticipantStudent {
-		s.notifyStudent(ctx, userID, notify.KindRetakeParticipantRemoved, payload)
-	} else {
-		s.notifyTeacher(ctx, userID, notify.KindRetakeParticipantRemovedTeacher, payload)
-	}
+	choice.notify(s.retakePayloadFor(ctx, current))
 	return nil
 }
 
