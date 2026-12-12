@@ -20,28 +20,39 @@ const (
 	FormatCSV  ExportFormat = "csv"
 )
 
-// ContentType возвращает MIME-тип для Content-Type заголовка.
-func (f ExportFormat) ContentType() string {
-	switch f {
-	case FormatXLSX:
-		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	case FormatCSV:
-		return "text/csv; charset=utf-8"
-	default:
-		return "application/octet-stream"
-	}
+type exportSpec struct {
+	contentType string
+	extension   string
+	write       func([]RetakeReportRow) ([]byte, error)
 }
 
-// FileExt возвращает расширение для filename в Content-Disposition.
-func (f ExportFormat) FileExt() string {
-	switch f {
-	case FormatXLSX:
-		return "xlsx"
-	case FormatCSV:
-		return "csv"
-	default:
-		return "bin"
+var exportFormats = map[ExportFormat]exportSpec{
+	FormatXLSX: {
+		contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		extension:   "xlsx",
+		write:       exportXLSX,
+	},
+	FormatCSV: {
+		contentType: "text/csv; charset=utf-8",
+		extension:   "csv",
+		write:       exportCSV,
+	},
+}
+
+// ContentType возвращает MIME-тип для заголовка Content-Type.
+func (f ExportFormat) ContentType() string {
+	if spec, ok := exportFormats[f]; ok {
+		return spec.contentType
 	}
+	return "application/octet-stream"
+}
+
+// FileExt возвращает расширение файла для заголовка Content-Disposition.
+func (f ExportFormat) FileExt() string {
+	if spec, ok := exportFormats[f]; ok {
+		return spec.extension
+	}
+	return "bin"
 }
 
 // reportHeaders — единый заголовок для XLSX/CSV. Меняется здесь —
@@ -68,14 +79,11 @@ var reportHeaders = []string{
 // в Excel/CSV проще делать сводные таблицы и фильтры. Преподаватели
 // идут одной ячейкой через запятую — для аналитики обычно достаточно.
 func ExportRetakes(rows []RetakeReportRow, format ExportFormat) ([]byte, error) {
-	switch format {
-	case FormatXLSX:
-		return exportXLSX(rows)
-	case FormatCSV:
-		return exportCSV(rows)
-	default:
+	spec, ok := exportFormats[format]
+	if !ok {
 		return nil, fmt.Errorf("report: unsupported format %q", format)
 	}
+	return spec.write(rows)
 }
 
 func exportCSV(rows []RetakeReportRow) ([]byte, error) {

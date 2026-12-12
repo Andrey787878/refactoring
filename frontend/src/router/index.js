@@ -13,12 +13,10 @@ import TeacherRequestsPage from '../views/TeacherRequestsPage.vue'
 import StatementsPage from '../views/StatementsPage.vue'
 import UsersPage from '../views/UsersPage.vue'
 import AdminPage from '../views/AdminPage.vue'
-
-const HOME = { STUDENT: '/student', TEACHER: '/teacher', DEAN: '/dean', ADMIN: '/admin' }
-const homeFor = (role) => HOME[role] ?? '/login'
+import { getHomeForRole } from '../constants/roles'
 
 const routes = [
-  { path: '/', redirect: () => homeFor(useAuthStore().role) },
+  { path: '/', redirect: () => getHomeForRole(useAuthStore().role) },
   { path: '/login', component: LoginPage, meta: { guest: true } },
   { path: '/register', component: RegisterPage, meta: { guest: true } },
   { path: '/student', component: StudentPage, meta: { auth: true, roles: ['STUDENT'] } },
@@ -46,11 +44,11 @@ router.beforeEach((to) => {
   }
 
   if (to.meta.guest && auth.isLoggedIn) {
-    return homeFor(auth.role)
+    return getHomeForRole(auth.role)
   }
 
   if (to.meta.roles && !to.meta.roles.includes(auth.role)) {
-    return homeFor(auth.role)
+    return getHomeForRole(auth.role)
   }
 })
 
